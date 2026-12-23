@@ -1,0 +1,57 @@
+# `docker compose up` starts the database, applies the migrations, imports the sample CSV,
+# then serves the API on :3001 and the web app on :3000.
+x-database-url: &database-url
+  DATABASE_URL: postgres://brief:${POSTGRES_PASSWORD:-brief}@db:5432/mini_morning_brief
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: brief
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-brief}
+      POSTGRES_DB: mini_morning_brief
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U brief -d mini_morning_brief"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    build: ./api
+    command: npm run migrate
+    environment: *database-url
+    depends_on:
+      db:
+        condition: service_healthy
+
+  import:
+    build: ./importer
+    environment: *database-url
+    volumes:
+      - ./data:/data:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  api:
+    build: ./api
+    environment: *database-url
+    ports:
+      - "${API_PORT:-3001}:3001"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build: ./web
+    environment:
+      API_URL: http://api:3001
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    depends_on:
+      - api
+
+volumes:
+  db-data:
